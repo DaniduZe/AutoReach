@@ -125,6 +125,26 @@ async function init() {
     `);
     console.log('✅ mcp_audit_logs table ready');
 
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+        id SERIAL PRIMARY KEY,
+        access_token_hash CHAR(64) UNIQUE NOT NULL,
+        refresh_token_hash CHAR(64) UNIQUE,
+        client_id VARCHAR(200) NOT NULL,
+        user_id INTEGER NOT NULL REFERENCES auth_users(id) ON DELETE CASCADE,
+        scope TEXT DEFAULT '',
+        resource TEXT DEFAULT '',
+        access_expires_at TIMESTAMPTZ NOT NULL,
+        refresh_expires_at TIMESTAMPTZ,
+        revoked_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      )
+    `);
+    await pool.query(
+      'CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_user_id ON mcp_oauth_tokens(user_id)'
+    );
+    console.log('✅ mcp_oauth_tokens table ready');
+
     // Idempotent migration for existing TIMESTAMP columns -> TIMESTAMPTZ
     await pool.query(`
       DO $$
