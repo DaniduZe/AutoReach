@@ -85,10 +85,10 @@ See [.env.example](.env.example) for the full template:
 ## CI/CD & GitHub Secrets
 
 Every push or pull request to `main` runs `.github/workflows/deploy.yml`:
-1. **`ci` job:** Leak check, `node --check`, Vite production build, `npm audit --omit=dev --audit-level=high`, `init-db`, and MCP smoke tests against an ephemeral Postgres 16 container.
-2. **`deploy` job** (`push` to `main` or manual dispatch): Uploads `backend` and `frontend/dist` over built-in OpenSSH with pinned `known_hosts`, writes `/opt/autoreach/shared/.env` (`chmod 600`) from secrets, installs production dependencies, runs `init-db`, reloads PM2, and verifies `/api/health`.
+1. **`ci` job:** Leak check, `node --check`, Vite production build, `npm audit` gates, `init-db`, and MCP smoke tests against an ephemeral Postgres 16 container.
+2. **`deploy` job** (`push` to `main` or manual dispatch): Uploads `backend` and `frontend/dist` over built-in OpenSSH with pinned `known_hosts`, symlinks the VM's existing `/opt/autoreach/shared/.env` and `/opt/autoreach/shared/flyers`, installs production dependencies, runs `init-db`, reloads PM2, and verifies `/api/health`.
 
-Configure these under **Settings → Secrets and variables → Actions**:
+Runtime secrets (database, JWT, MCP, SMTP, and admin credentials) live directly on the VM in `/opt/autoreach/shared/.env` (`chmod 600`) and are managed out-of-band over SSH — **only 4 SSH secrets** are needed under **Settings → Secrets and variables → Actions**:
 
 | Secret | Purpose |
 |---|---|
@@ -96,12 +96,3 @@ Configure these under **Settings → Secrets and variables → Actions**:
 | `VM_USER` | SSH user (e.g., `ubuntu`) |
 | `VM_SSH_KEY` | Dedicated `ed25519` deploy private key |
 | `VM_SSH_KNOWN_HOSTS` | Verified output of `ssh-keyscan -H <VM_HOST>` |
-| `FRONTEND_URL` | Public URL (`http://<VM_IP>` or `https://yourdomain.com`) |
-| `COOKIE_SECURE` | `false` for plain HTTP IP, `true` for HTTPS |
-| `PG_HOST` / `PG_PORT` / `PG_USER` / `PG_PASSWORD` / `PG_DATABASE` | Dedicated least-privilege Postgres app credentials |
-| `JWT_SECRET` | Random 64-char hex string |
-| `MCP_API_KEY` | Random 64-char hex string |
-| `ADMIN_USERNAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Initial admin credentials |
-| `EMAIL_HOST` / `EMAIL_PORT` / `EMAIL_USER` / `EMAIL_PASS` / `FROM_NAME` / `FROM_EMAIL` | SMTP credentials |
-| `TIMEZONE` | Optional scheduler timezone (defaults to `Asia/Colombo`) |
-| `JWT_EXPIRES_IN` | Optional session TTL (defaults to `7d`) |

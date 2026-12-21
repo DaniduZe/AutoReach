@@ -159,26 +159,6 @@ jobs:
         env:
           VM_HOST: ${{ secrets.VM_HOST }}
           VM_USER: ${{ secrets.VM_USER }}
-          FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
-          COOKIE_SECURE: ${{ secrets.COOKIE_SECURE }}
-          PG_HOST: ${{ secrets.PG_HOST }}
-          PG_PORT: ${{ secrets.PG_PORT }}
-          PG_USER: ${{ secrets.PG_USER }}
-          PG_PASSWORD: ${{ secrets.PG_PASSWORD }}
-          PG_DATABASE: ${{ secrets.PG_DATABASE }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET }}
-          JWT_EXPIRES_IN: ${{ secrets.JWT_EXPIRES_IN }}
-          MCP_API_KEY: ${{ secrets.MCP_API_KEY }}
-          ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
-          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
-          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-          EMAIL_HOST: ${{ secrets.EMAIL_HOST }}
-          EMAIL_PORT: ${{ secrets.EMAIL_PORT }}
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-          FROM_NAME: ${{ secrets.FROM_NAME }}
-          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
-          TIMEZONE: ${{ secrets.TIMEZONE }}
         run: |
           set +x
           set -euo pipefail
@@ -193,39 +173,13 @@ jobs:
           scp $SSH_OPTS /tmp/autoreach-release.tar.gz "${VM_USER}@${VM_HOST}:/tmp/autoreach-release.tar.gz"
           rm -f /tmp/autoreach-release.tar.gz
 
-          # Write .env over SSH stdin so secret values never appear in command args or logs
-          {
-            printf 'NODE_ENV=production\n'
-            printf 'HOST=127.0.0.1\n'
-            printf 'PORT=5000\n'
-            printf 'TRUST_PROXY=1\n'
-            printf 'COOKIE_SECURE=%s\n' "${COOKIE_SECURE:-false}"
-            printf 'EMAIL_HOST=%s\n' "$EMAIL_HOST"
-            printf 'EMAIL_PORT=%s\n' "${EMAIL_PORT:-587}"
-            printf 'EMAIL_USER=%s\n' "$EMAIL_USER"
-            printf 'EMAIL_PASS=%s\n' "$EMAIL_PASS"
-            printf 'FROM_NAME=%s\n' "${FROM_NAME:-Birthday Bot}"
-            printf 'FROM_EMAIL=%s\n' "$FROM_EMAIL"
-            printf 'TIMEZONE=%s\n' "${TIMEZONE:-Asia/Colombo}"
-            printf 'FRONTEND_URL=%s\n' "$FRONTEND_URL"
-            printf 'PG_HOST=%s\n' "${PG_HOST:-localhost}"
-            printf 'PG_PORT=%s\n' "${PG_PORT:-5432}"
-            printf 'PG_USER=%s\n' "$PG_USER"
-            printf 'PG_PASSWORD=%s\n' "$PG_PASSWORD"
-            printf 'PG_DATABASE=%s\n' "$PG_DATABASE"
-            printf 'JWT_SECRET=%s\n' "$JWT_SECRET"
-            printf 'JWT_EXPIRES_IN=%s\n' "${JWT_EXPIRES_IN:-7d}"
-            printf 'MCP_API_KEY=%s\n' "$MCP_API_KEY"
-            printf 'ADMIN_USERNAME=%s\n' "${ADMIN_USERNAME:-admin}"
-            printf 'ADMIN_EMAIL=%s\n' "${ADMIN_EMAIL:-admin@autoreach.local}"
-            printf 'ADMIN_PASSWORD=%s\n' "$ADMIN_PASSWORD"
-          } | ssh $SSH_OPTS "${VM_USER}@${VM_HOST}" \
-            "umask 077 && mkdir -p /opt/autoreach/shared/flyers /opt/autoreach/app /var/www/autoreach && cat > /opt/autoreach/shared/.env && chmod 600 /opt/autoreach/shared/.env"
-
           ssh $SSH_OPTS "${VM_USER}@${VM_HOST}" 'bash -s' <<'REMOTE'
           set -euo pipefail
           STAGE="$(mktemp -d /tmp/autoreach-stage.XXXXXX)"
           trap 'rm -rf "$STAGE" /tmp/autoreach-release.tar.gz' EXIT
+
+          # Runtime env stays privately on the VM (managed out-of-band over SSH)
+          test -f /opt/autoreach/shared/.env || { echo "Missing /opt/autoreach/shared/.env on VM"; exit 1; }
 
           tar -xzf /tmp/autoreach-release.tar.gz -C "$STAGE"
 
