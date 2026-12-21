@@ -1,0 +1,269 @@
+name: CI & Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI Quality & Security Checks
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: autoreach_ci
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Public-repo secret & PII leak guard
+        run: |
+          set -euo pipefail
+          BAD_FILES="$(git ls-files | grep -E '(^|/)\.env($|\.)' | grep -vE '(^|/)\.env\.example$' || true)"
+          BAD_FILES+="$(git ls-files | grep -E '\.(key|pem|ppk|xlsx|csv)$' || true)"
+          BAD_FILES+="$(git ls-files | grep -E '^backend/flyers/.*\.(png|jpg|jpeg|webp)$' || true)"
+          if [ -n "$BAD_FILES" ]; then
+            echo "::error::Sensitive or private files are tracked in git:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+          echo "No sensitive or private files tracked."
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: |
+          npm --prefix backend ci
+          npm --prefix frontend ci
+          npm --prefix mcp ci
+
+      - name: Syntax check backend and MCP
+        run: |
+          set -euo pipefail
+          find backend/src mcp/src -name '*.js' -print0 | xargs -0 -n1 node --check
+
+      - name: Build frontend
+        run: npm --prefix frontend run build
+
+      - name: Audit production dependencies
+        run: |
+          npm --prefix backend audit --omit=dev --audit-level=critical
+          npm --prefix frontend audit --omit=dev --audit-level=critical
+          npm --prefix mcp audit --omit=dev --audit-level=critical
+          npm --prefix backend audit --omit=dev --audit-level=high || echo "::warning::Deferred high advisories in backend pending major dependency upgrade (nodemailer)"
+          npm --prefix frontend audit --omit=dev --audit-level=high || echo "::warning::Deferred high advisories in frontend pending major dependency upgrade (react-router-dom)"
+          npm --prefix mcp audit --omit=dev --audit-level=high || echo "::warning::Deferred high advisories in local-only mcp pending major dependency upgrade (nodemailer/sharp/zod)"
+
+      - name: Initialize CI database & run MCP smoke tests
+        env:
+          NODE_ENV: test
+          PG_HOST: 127.0.0.1
+          PG_PORT: '5432'
+          PG_USER: ci_user
+          PG_PASSWORD: ci_test_password
+          PG_DATABASE: autoreach_ci
+          ADMIN_USERNAME: ci_admin
+          ADMIN_EMAIL: ci-admin@example.com
+          ADMIN_PASSWORD: ci-strong-password-1234
+        run: |
+          set -euo pipefail
+          JWT_SECRET="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
+          MCP_API_KEY="$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")"
+          cat > backend/.env <<EOF
+          NODE_ENV=test
+          HOST=127.0.0.1
+          PORT=5000
+          TRUST_PROXY=0
+          COOKIE_SECURE=false
+          EMAIL_HOST=smtp.example.com
+          EMAIL_PORT=587
+          EMAIL_USER=ci@example.com
+          EMAIL_PASS=ci-placeholder
+          FROM_NAME=AutoReach CI
+          FROM_EMAIL=ci@example.com
+          TIMEZONE=Asia/Colombo
+          FRONTEND_URL=http://localhost:5173
+          PG_HOST=127.0.0.1
+          PG_PORT=5432
+          PG_USER=ci_user
+          PG_PASSWORD=ci_test_password
+          PG_DATABASE=autoreach_ci
+          JWT_SECRET=${JWT_SECRET}
+          JWT_EXPIRES_IN=1d
+          MCP_API_KEY=${MCP_API_KEY}
+          ADMIN_USERNAME=ci_admin
+          ADMIN_EMAIL=ci-admin@example.com
+          ADMIN_PASSWORD=ci-strong-password-1234
+          EOF
+          npm --prefix backend run init-db
+          npm --prefix mcp test
+          rm -f backend/.env
+
+  deploy:
+    name: Deploy to Production VM
+    needs: ci
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build frontend
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+
+      - name: Configure SSH
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+        run: |
+          set +x
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$VM_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Package and deploy to VM
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          FRONTEND_URL: ${{ secrets.FRONTEND_URL }}
+          COOKIE_SECURE: ${{ secrets.COOKIE_SECURE }}
+          PG_HOST: ${{ secrets.PG_HOST }}
+          PG_PORT: ${{ secrets.PG_PORT }}
+          PG_USER: ${{ secrets.PG_USER }}
+          PG_PASSWORD: ${{ secrets.PG_PASSWORD }}
+          PG_DATABASE: ${{ secrets.PG_DATABASE }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          JWT_EXPIRES_IN: ${{ secrets.JWT_EXPIRES_IN }}
+          MCP_API_KEY: ${{ secrets.MCP_API_KEY }}
+          ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
+          ADMIN_EMAIL: ${{ secrets.ADMIN_EMAIL }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+          EMAIL_HOST: ${{ secrets.EMAIL_HOST }}
+          EMAIL_PORT: ${{ secrets.EMAIL_PORT }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          FROM_NAME: ${{ secrets.FROM_NAME }}
+          FROM_EMAIL: ${{ secrets.FROM_EMAIL }}
+          TIMEZONE: ${{ secrets.TIMEZONE }}
+        run: |
+          set +x
+          set -euo pipefail
+          SSH_OPTS="-i ~/.ssh/id_deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/known_hosts"
+
+          tar --exclude='backend/node_modules' \
+              --exclude='backend/.env' \
+              --exclude='backend/flyers' \
+              -czf /tmp/autoreach-release.tar.gz \
+              backend frontend/dist
+
+          scp $SSH_OPTS /tmp/autoreach-release.tar.gz "${VM_USER}@${VM_HOST}:/tmp/autoreach-release.tar.gz"
+          rm -f /tmp/autoreach-release.tar.gz
+
+          # Write .env over SSH stdin so secret values never appear in command args or logs
+          {
+            printf 'NODE_ENV=production\n'
+            printf 'HOST=127.0.0.1\n'
+            printf 'PORT=5000\n'
+            printf 'TRUST_PROXY=1\n'
+            printf 'COOKIE_SECURE=%s\n' "${COOKIE_SECURE:-false}"
+            printf 'EMAIL_HOST=%s\n' "$EMAIL_HOST"
+            printf 'EMAIL_PORT=%s\n' "${EMAIL_PORT:-587}"
+            printf 'EMAIL_USER=%s\n' "$EMAIL_USER"
+            printf 'EMAIL_PASS=%s\n' "$EMAIL_PASS"
+            printf 'FROM_NAME=%s\n' "${FROM_NAME:-Birthday Bot}"
+            printf 'FROM_EMAIL=%s\n' "$FROM_EMAIL"
+            printf 'TIMEZONE=%s\n' "${TIMEZONE:-Asia/Colombo}"
+            printf 'FRONTEND_URL=%s\n' "$FRONTEND_URL"
+            printf 'PG_HOST=%s\n' "${PG_HOST:-localhost}"
+            printf 'PG_PORT=%s\n' "${PG_PORT:-5432}"
+            printf 'PG_USER=%s\n' "$PG_USER"
+            printf 'PG_PASSWORD=%s\n' "$PG_PASSWORD"
+            printf 'PG_DATABASE=%s\n' "$PG_DATABASE"
+            printf 'JWT_SECRET=%s\n' "$JWT_SECRET"
+            printf 'JWT_EXPIRES_IN=%s\n' "${JWT_EXPIRES_IN:-7d}"
+            printf 'MCP_API_KEY=%s\n' "$MCP_API_KEY"
+            printf 'ADMIN_USERNAME=%s\n' "${ADMIN_USERNAME:-admin}"
+            printf 'ADMIN_EMAIL=%s\n' "${ADMIN_EMAIL:-admin@autoreach.local}"
+            printf 'ADMIN_PASSWORD=%s\n' "$ADMIN_PASSWORD"
+          } | ssh $SSH_OPTS "${VM_USER}@${VM_HOST}" \
+            "umask 077 && mkdir -p /opt/autoreach/shared/flyers /opt/autoreach/app /var/www/autoreach && cat > /opt/autoreach/shared/.env && chmod 600 /opt/autoreach/shared/.env"
+
+          ssh $SSH_OPTS "${VM_USER}@${VM_HOST}" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          STAGE="$(mktemp -d /tmp/autoreach-stage.XXXXXX)"
+          trap 'rm -rf "$STAGE" /tmp/autoreach-release.tar.gz' EXIT
+
+          tar -xzf /tmp/autoreach-release.tar.gz -C "$STAGE"
+
+          mkdir -p /opt/autoreach/app/backend /opt/autoreach/shared/flyers /var/www/autoreach
+          # Replace backend code cleanly while preserving node_modules until npm ci updates it
+          rm -rf /opt/autoreach/app/backend/src /opt/autoreach/app/backend/docs
+          cp -r "$STAGE/backend/." /opt/autoreach/app/backend/
+          rm -rf /opt/autoreach/app/backend/flyers /opt/autoreach/app/backend/.env
+          ln -sfn /opt/autoreach/shared/.env /opt/autoreach/app/backend/.env
+          ln -sfn /opt/autoreach/shared/flyers /opt/autoreach/app/backend/flyers
+
+          # Swap frontend static build
+          rm -rf /var/www/autoreach/*
+          cp -r "$STAGE/frontend/dist/." /var/www/autoreach/
+
+          cd /opt/autoreach/app/backend
+          npm ci --omit=dev
+          npm run init-db
+
+          if pm2 describe autoreach-api >/dev/null 2>&1; then
+            pm2 reload autoreach-api --update-env
+          else
+            pm2 start src/index.js --name autoreach-api
+          fi
+          pm2 save
+
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:5000/api/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:5000/api/health
+          echo ""
+          curl -fsS http://127.0.0.1/api/health
+          echo ""
+          REMOTE
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/id_deploy ~/.ssh/known_hosts

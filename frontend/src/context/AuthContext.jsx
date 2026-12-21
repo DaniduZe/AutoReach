@@ -4,51 +4,59 @@ import api from '../api';
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-    const [user, setUser] = useState(null);
-    const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-    useEffect(() => {
-        // Restore session from localStorage on mount
-        const token = localStorage.getItem('bf_token');
-        const storedUser = localStorage.getItem('bf_user');
-        if (token && storedUser) {
-            try {
-                setUser(JSON.parse(storedUser));
-            } catch {
-                localStorage.removeItem('bf_token');
-                localStorage.removeItem('bf_user');
-            }
-        }
-        setLoading(false);
-    }, []);
+  useEffect(() => {
+    // Purge any legacy localStorage token/user entries from earlier builds
+    localStorage.removeItem('bf_token');
+    localStorage.removeItem('bf_user');
 
-    const login = async (username, password) => {
-        const res = await api.post('/auth/login', { username, password });
-        localStorage.setItem('bf_token', res.data.token);
-        localStorage.setItem('bf_user', JSON.stringify(res.data.user));
-        setUser(res.data.user);
-        return res.data.user;
+    let active = true;
+    api
+      .get('/auth/me')
+      .then((res) => {
+        if (active) setUser(res.data?.user || null);
+      })
+      .catch(() => {
+        if (active) setUser(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    const handleUnauthorized = () => {
+      setUser(null);
     };
-
-    const register = async (username, email, password) => {
-        const res = await api.post('/auth/register', { username, email, password });
-        // After register, don't auto-login — redirect to login
-        return res.data;
+    window.addEventListener('bf:unauthorized', handleUnauthorized);
+    return () => {
+      active = false;
+      window.removeEventListener('bf:unauthorized', handleUnauthorized);
     };
+  }, []);
 
-    const logout = () => {
-        localStorage.removeItem('bf_token');
-        localStorage.removeItem('bf_user');
-        setUser(null);
-    };
+  const login = async (username, password) => {
+    const res = await api.post('/auth/login', { username, password });
+    setUser(res.data.user);
+    return res.data.user;
+  };
 
-    return (
-        <AuthContext.Provider value={{ user, loading, login, register, logout }}>
-            {children}
-        </AuthContext.Provider>
-    );
+  const logout = async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // Ignore network errors on logout; still clear client state
+    }
+    setUser(null);
+  };
+
+  return (
+    <AuthContext.Provider value={{ user, loading, login, logout }}>
+      {children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {
-    return useContext(AuthContext);
+  return useContext(AuthContext);
 }

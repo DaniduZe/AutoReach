@@ -1,0 +1,21 @@
+{
+  "name": "autoreach-mcp-server",
+  "version": "2.0.0",
+  "type": "module",
+  "private": true,
+  "description": "Security-hardened MCP server for AutoReach birthday & special events platform",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node test/smoke.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "dayjs": "^1.11.13",
+    "dotenv": "^16.4.5",
+    "nodemailer": "^6.9.14",
+    "pg": "^8.18.0",
+    "sharp": "^0.34.2",
+    "zod": "^3.24.2"
+  }
+}

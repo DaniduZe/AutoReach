@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "autoreach": {
+      "command": "node",
+      "args": [
+        "/path/to/AutoReach/mcp/src/index.js"
+      ],
+      "env": {
+        "AUTOREACH_MCP_TOKEN": "<COPY MCP_API_KEY FROM backend/.env>",
+        "AUTOREACH_MCP_READ_ONLY": "false",
+        "AUTOREACH_MCP_ALLOW_SEND": "false",
+        "AUTOREACH_MCP_ALLOW_DELETE": "true",
+        "AUTOREACH_MCP_MAX_SENDS_PER_HOUR": "5"
+      }
+    }
+  }
+}

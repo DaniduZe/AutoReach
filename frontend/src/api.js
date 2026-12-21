@@ -1,18 +1,27 @@
 import axios from 'axios';
 
-export const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5000';
+export const API_BASE =
+  import.meta.env.VITE_API_BASE !== undefined
+    ? import.meta.env.VITE_API_BASE
+    : import.meta.env.DEV
+      ? 'http://localhost:5000'
+      : '';
 
 const api = axios.create({
   baseURL: `${API_BASE}/api`,
+  withCredentials: true
 });
 
-// Attach JWT token to every request
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('bf_token');
-  if (token) {
-    config.headers['Authorization'] = `Bearer ${token}`;
+// Notify AuthContext when a protected API call receives 401
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const url = error.config?.url || '';
+    if (error.response?.status === 401 && !url.startsWith('/auth/')) {
+      window.dispatchEvent(new Event('bf:unauthorized'));
+    }
+    return Promise.reject(error);
   }
-  return config;
-});
+);
 
 export default api;

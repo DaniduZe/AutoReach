@@ -1,9 +1,11 @@
 import { Router } from 'express';
-import { register, login } from '../controllers/auth.controller.js';
+import { login, logout, me } from '../controllers/auth.controller.js';
+import { loginRateLimiter, verifyToken } from '../middleware/auth.js';
 
 const router = Router();
 
-router.post('/register', register);
-router.post('/login', login);
+router.post('/login', loginRateLimiter, login);
+router.get('/me', verifyToken, me);
+router.post('/logout', logout);
 
 export default router;
