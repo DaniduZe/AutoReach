@@ -117,6 +117,7 @@ jobs:
           EOF
           npm --prefix backend run init-db
           npm --prefix mcp test
+          npm --prefix mcp run test:http
           rm -f backend/.env
 
   deploy:
@@ -167,8 +168,9 @@ jobs:
           tar --exclude='backend/node_modules' \
               --exclude='backend/.env' \
               --exclude='backend/flyers' \
+              --exclude='mcp/node_modules' \
               -czf /tmp/autoreach-release.tar.gz \
-              backend frontend/dist
+              backend mcp frontend/dist
 
           scp $SSH_OPTS /tmp/autoreach-release.tar.gz "${VM_USER}@${VM_HOST}:/tmp/autoreach-release.tar.gz"
           rm -f /tmp/autoreach-release.tar.gz
@@ -183,13 +185,17 @@ jobs:
 
           tar -xzf /tmp/autoreach-release.tar.gz -C "$STAGE"
 
-          mkdir -p /opt/autoreach/app/backend /opt/autoreach/shared/flyers /var/www/autoreach
+          mkdir -p /opt/autoreach/app/backend /opt/autoreach/app/mcp /opt/autoreach/shared/flyers /var/www/autoreach
           # Replace backend code cleanly while preserving node_modules until npm ci updates it
           rm -rf /opt/autoreach/app/backend/src /opt/autoreach/app/backend/docs
           cp -r "$STAGE/backend/." /opt/autoreach/app/backend/
           rm -rf /opt/autoreach/app/backend/flyers /opt/autoreach/app/backend/.env
           ln -sfn /opt/autoreach/shared/.env /opt/autoreach/app/backend/.env
           ln -sfn /opt/autoreach/shared/flyers /opt/autoreach/app/backend/flyers
+
+          # Replace MCP code cleanly
+          rm -rf /opt/autoreach/app/mcp/src /opt/autoreach/app/mcp/test
+          cp -r "$STAGE/mcp/." /opt/autoreach/app/mcp/
 
           # Swap frontend static build
           rm -rf /var/www/autoreach/*
@@ -199,10 +205,32 @@ jobs:
           npm ci --omit=dev
           npm run init-db
 
+          cd /opt/autoreach/app/mcp
+          npm ci --omit=dev
+
           if pm2 describe autoreach-api >/dev/null 2>&1; then
             pm2 reload autoreach-api --update-env
           else
-            pm2 start src/index.js --name autoreach-api
+            cd /opt/autoreach/app/backend && pm2 start src/index.js --name autoreach-api
+          fi
+
+          # Start/reload remote MCP HTTP server only once OAuth env vars are configured on the VM
+          if grep -Eq '^MCP_PUBLIC_URL=https://' /opt/autoreach/shared/.env \
+             && grep -Eq '^MCP_OAUTH_CLIENT_ID=.{8,}' /opt/autoreach/shared/.env \
+             && grep -Eq '^MCP_OAUTH_CLIENT_SECRET=.{32,}' /opt/autoreach/shared/.env; then
+            if pm2 describe autoreach-mcp >/dev/null 2>&1; then
+              pm2 reload autoreach-mcp --update-env
+            else
+              cd /opt/autoreach/app/mcp && pm2 start src/http.js --name autoreach-mcp
+            fi
+            for i in $(seq 1 15); do
+              if curl -fsS http://127.0.0.1:5050/mcp/health >/dev/null; then
+                break
+              fi
+              sleep 1
+            done
+            curl -fsS http://127.0.0.1:5050/mcp/health
+            echo ""
           fi
           pm2 save
 

@@ -1,6 +1,7 @@
 import './env.js';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -49,13 +50,6 @@ function isValidIsoDate(str) {
 
 function isLeapYear(year) {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
-}
-
-try {
-  assertMcpAuth();
-} catch (err) {
-  console.error(`[AutoReach MCP] ${err.message}`);
-  process.exit(1);
 }
 
 function formatUserRow(row) {
@@ -112,6 +106,7 @@ function withAudit(toolName, handler) {
   };
 }
 
+export function createMcpServer() {
 const server = new McpServer({
   name: 'autoreach-mcp',
   version: '1.0.0'
@@ -1153,13 +1148,29 @@ server.registerResource(
   }
 );
 
-const shutdown = async () => {
-  await pool.end().catch(() => {});
-  process.exit(0);
-};
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+  return server;
+}
 
-const transport = new StdioServerTransport();
-await server.connect(transport);
-console.error('[AutoReach MCP] Connected via StdioServerTransport');
+const isMain =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  try {
+    assertMcpAuth();
+  } catch (err) {
+    console.error(`[AutoReach MCP] ${err.message}`);
+    process.exit(1);
+  }
+
+  const shutdown = async () => {
+    await pool.end().catch(() => {});
+    process.exit(0);
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+
+  const server = createMcpServer();
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+  console.error('[AutoReach MCP] Connected via StdioServerTransport');
+}

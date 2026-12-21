@@ -52,6 +52,27 @@ const signToken = (user, sid, ttlMs) =>
     { algorithm: 'HS256', expiresIn: Math.max(1, Math.floor(ttlMs / 1000)) }
   );
 
+export async function verifyAdminCredentials(username, password) {
+  const cleanUser = typeof username === 'string' ? username.trim() : '';
+  const cleanPass = typeof password === 'string' ? password : '';
+  if (!cleanUser || !cleanPass) return null;
+
+  const result = await pool.query(
+    'SELECT id, username, email, password_hash, role FROM auth_users WHERE username = $1',
+    [cleanUser]
+  );
+  if (result.rows.length === 0) {
+    await bcrypt.compare(cleanPass, DUMMY_HASH);
+    return null;
+  }
+
+  const user = result.rows[0];
+  const valid = await bcrypt.compare(cleanPass, user.password_hash);
+  if (!valid || user.role !== 'admin') return null;
+
+  return { id: user.id, username: user.username, email: user.email, role: user.role };
+}
+
 export async function login(req, res) {
   try {
     const username = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
